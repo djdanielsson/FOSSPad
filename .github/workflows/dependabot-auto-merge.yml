@@ -16,6 +16,11 @@ jobs:
     if: github.event.pull_request.user.login == 'dependabot[bot]'
 
     steps:
+      # `gh pr merge --delete-branch` needs a local clone to delete the branch;
+      # without a checkout it aborts with "fatal: not a git repository".
+      - name: Check out repository
+        uses: actions/checkout@v4
+
       - name: Wait for all CI checks to pass
         run: |
           pr="${{ github.event.pull_request.number }}"
