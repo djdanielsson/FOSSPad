@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@lexical/react": "0.53.0",
-    "@mdxeditor/editor": "^4.5.0",
+    "@mdxeditor/editor": "^4.6.1",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-fs": "^2.8.0",
