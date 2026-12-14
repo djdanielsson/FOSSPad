@@ -10,7 +10,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@lexical/react": "0.53.0",
+    "@lexical/react": "0.54.0",
     "@mdxeditor/editor": "^4.6.1",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
