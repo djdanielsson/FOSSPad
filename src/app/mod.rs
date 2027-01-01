@@ -756,6 +756,14 @@ impl State {
         }
     }
 
+    /// Editable Markdown body with front matter stripped, for rendered preview.
+    pub fn preview_markdown(&self) -> String {
+        match self.editor_mode {
+            EditorMode::Source => split_document(&self.source_edit.text).body,
+            EditorMode::Edit | EditorMode::Preview => self.body_edit.text.clone(),
+        }
+    }
+
     pub fn body_changed(&mut self, tx: &mut Tx) {
         self.mark_dirty(tx);
         self.update_wiki_state();
@@ -1114,6 +1122,18 @@ impl State {
         );
     }
 
+    /// Select a specific page and immediately open its rename dialog.
+    pub fn open_rename_page_at(
+        &mut self,
+        notebook: &str,
+        section: &str,
+        filename: &str,
+        tx: &mut Tx,
+    ) {
+        self.select_page(notebook, section, filename, tx);
+        self.open_rename_page();
+    }
+
     pub fn request_delete_notebook(&mut self, name: String) {
         self.overlay = Overlay::ConfirmDelete(DeleteTarget::Notebook { name });
     }
@@ -1258,21 +1278,22 @@ impl State {
                     return;
                 };
                 let folder = slugify(&notebook);
+                let renaming_active = self.active_location().is_some_and(|(nb, sec, file)| {
+                    nb == notebook && sec == section && file == filename
+                });
+                // Save edits to the current filename before the rename moves the file.
+                self.flush_save(tx);
                 match rename_page(&path, &folder, &section, &filename, &name) {
                     Ok(new_filename) => {
-                        self.flush_save(tx);
+                        let old = self.active_location();
                         self.refresh_workspace();
-                        if self
-                            .active_page
-                            .as_ref()
-                            .is_some_and(|p| p.filename == filename)
-                        {
+                        if renaming_active {
                             self.active_page = Some(PageInfo {
                                 name,
                                 filename: new_filename,
                             });
                         }
-                        self.load_active_page(tx);
+                        self.reload_if_active_page_changed(old, tx);
                         self.toast("Page renamed", true);
                     }
                     Err(err) => {
@@ -1314,11 +1335,11 @@ impl State {
                         ..
                     } => {
                         let folder = slugify(notebook);
-                        if self
-                            .active_page
-                            .as_ref()
-                            .is_some_and(|p| &p.filename == filename)
-                        {
+                        if self.active_location().is_some_and(|(nb, sec, file)| {
+                            nb == notebook.as_str()
+                                && sec == section.as_str()
+                                && file == filename.as_str()
+                        }) {
                             self.active_page = None;
                         }
                         delete_page(&path, &folder, section, filename)
@@ -1865,7 +1886,9 @@ impl State {
         };
         let url = st.git_remote.text.trim().to_string();
         if url.is_empty() {
-            self.git_overlay_message(false, "Remote URL is required".into());
+            self.settings.git.remote_url = None;
+            self.persist_settings(tx);
+            self.git_overlay_message(true, "Remote URL cleared from settings".into());
             return;
         }
         self.settings.git.remote_url = Some(url.clone());
@@ -1905,7 +1928,7 @@ impl State {
         }
     }
 
-    pub fn settings_git_clone(&mut self) {
+    pub fn settings_git_clone(&mut self, tx: &mut Tx) {
         let Some(path) = self.workspace_path() else {
             return;
         };
@@ -1918,14 +1941,19 @@ impl State {
             return;
         }
         match git_clone(&url, &path) {
-            Ok(out) => self.git_overlay_message(
-                true,
-                if out.is_empty() {
-                    "Cloned repository".into()
-                } else {
-                    out
-                },
-            ),
+            Ok(out) => {
+                self.refresh_workspace();
+                self.normalize_selection(tx);
+                self.load_active_page(tx);
+                self.git_overlay_message(
+                    true,
+                    if out.is_empty() {
+                        "Cloned repository".into()
+                    } else {
+                        out
+                    },
+                );
+            }
             Err(err) => self.git_overlay_message(false, err),
         }
     }
@@ -2222,6 +2250,12 @@ fn menu_new_page(s: &mut State, _tx: &mut Tx) {
 fn menu_save(s: &mut State, tx: &mut Tx) {
     s.save_command(tx);
 }
+fn menu_open_quick_switcher(s: &mut State, tx: &mut Tx) {
+    if s.workspace.is_some() {
+        s.open_quick_switcher();
+        tx.instant();
+    }
+}
 fn menu_search(s: &mut State, tx: &mut Tx) {
     if s.workspace.is_some() {
         s.open_search(SearchMode::Content);
@@ -2336,6 +2370,12 @@ pub fn native_menu_items() -> Vec<MenuItem<State>> {
             "mod+s",
         ),
         MenuItem::separator().menu("File"),
+        with_shortcut(
+            MenuItem::new("Quick Switcher", menu_open_quick_switcher)
+                .id("file-quick-switcher")
+                .menu("File"),
+            "mod+p",
+        ),
         with_shortcut(
             MenuItem::new("Search", menu_search)
                 .id("edit-find")

@@ -304,6 +304,156 @@ fn source_mode_edits_full_document_and_preview_toggle() {
 }
 
 #[test]
+fn preview_strips_front_matter_in_edit_and_source_modes() {
+    let (dir, recent, ws) = sample_workspace("preview");
+    let mut rt = open_fixture(&dir, &recent, &ws);
+
+    assert_eq!(rt.state.preview_markdown(), "# Alpha\r\n\r\nBody line\r\n");
+    rt.click("mode-preview");
+    rt.frame(DT);
+    let tree = rt.accessibility_json();
+    assert!(by_key(&tree, "preview-mode").is_some());
+    assert!(by_key(&tree, "preview-markdown").is_some());
+    let rendered = tree.to_string();
+    assert!(
+        !rendered.contains("title: Alpha") && !rendered.contains("tags: [work]"),
+        "front matter must not render in preview: {rendered}"
+    );
+
+    // Source mode updates preview as well, still without YAML front matter.
+    rt.click("mode-source");
+    rt.frame(DT);
+    rt.update(|s, tx| {
+        s.source_edit
+            .replace_text("---\ntitle: Hidden\n---\n# Visible\n\nBody\n");
+        s.source_changed(tx);
+    });
+    rt.click("mode-preview");
+    rt.frame(DT);
+    assert_eq!(rt.state.preview_markdown(), "# Visible\n\nBody\n");
+    assert!(!rt
+        .accessibility_json()
+        .to_string()
+        .contains("title: Hidden"));
+    assert_clean(&rt);
+}
+
+#[test]
+fn rename_flushes_edits_and_sidebar_action_targets_page() {
+    let (dir, recent, ws) = sample_workspace("rename");
+    let mut rt = open_fixture(&dir, &recent, &ws);
+    let alpha = ws.join("work/General/Alpha.md");
+
+    // Dirty the active page, then rename it; edits must land in the renamed file.
+    rt.click("body-editor");
+    rt.frame(DT);
+    rt.update(|s, _| {
+        let end = s.body_edit.text.len();
+        s.body_edit.set_caret(end);
+    });
+    rt.frame(DT);
+    type_text(&mut rt, "Renamed edit");
+    rt.click("rename-page");
+    rt.frame(DT);
+    rt.click("dialog-input");
+    shortcut(&mut rt, 'a', Mods::CMD);
+    type_text(&mut rt, "Alpha Renamed");
+    rt.click("dialog-submit");
+    rt.frame(DT);
+    let renamed = ws.join("work/General/Alpha Renamed.md");
+    assert!(!alpha.exists());
+    let saved = fs::read_to_string(&renamed).unwrap();
+    assert!(
+        saved.contains("Renamed edit"),
+        "unsaved edit should be flushed before rename: {saved}"
+    );
+    assert_eq!(
+        rt.state.active_page.as_ref().map(|p| p.name.as_str()),
+        Some("Alpha Renamed")
+    );
+
+    // The sidebar rename button on a non-active page selects that page and opens its dialog.
+    let tree = rt.accessibility_json();
+    assert!(by_key(&tree, "page-rename-1").is_some());
+    rt.click("page-rename-1");
+    rt.frame(DT);
+    assert!(
+        by_key(&rt.accessibility_json(), "rename-page-dialog").is_some(),
+        "sidebar rename should open the dialog for the clicked page"
+    );
+    match &rt.state.overlay {
+        Overlay::RenamePage {
+            notebook,
+            section,
+            filename,
+        } => {
+            assert_eq!(notebook, "Work");
+            assert_eq!(section, "General");
+            assert_eq!(filename, "Beta.md");
+        }
+        other => panic!("unexpected overlay: {other:?}"),
+    }
+    assert_eq!(rt.state.dialog_text.text, "Beta");
+    rt.click("dialog-input");
+    shortcut(&mut rt, 'a', Mods::CMD);
+    type_text(&mut rt, "Beta2");
+    rt.click("dialog-submit");
+    rt.frame(DT);
+    assert!(ws.join("work/General/Beta2.md").exists());
+    assert!(!ws.join("work/General/Beta.md").exists());
+    assert_eq!(
+        rt.state.active_page.as_ref().map(|p| p.name.as_str()),
+        Some("Beta2")
+    );
+    assert_clean(&rt);
+}
+
+#[test]
+fn delete_page_only_affects_matching_location() {
+    let (dir, recent, ws) = sample_workspace("delete-location");
+    let nb = ws.join("work");
+    fs::create_dir_all(nb.join("Other")).unwrap();
+    fs::write(nb.join("Other/Alpha.md"), "# Other Alpha\n").unwrap();
+    let mut rt = open_fixture(&dir, &recent, &ws);
+    assert_eq!(rt.state.active_section.as_deref(), Some("General"));
+    assert_eq!(rt.state.active_page.as_ref().unwrap().filename, "Alpha.md");
+
+    // Delete the same filename in a different section; the active page must remain active.
+    rt.update(|s, _| {
+        s.request_delete_page(
+            "Work".into(),
+            "Other".into(),
+            "Alpha.md".into(),
+            "Alpha".into(),
+        );
+    });
+    rt.frame(DT);
+    rt.click("confirm-delete");
+    rt.frame(DT);
+    assert!(!nb.join("Other/Alpha.md").exists());
+    assert_eq!(rt.state.active_section.as_deref(), Some("General"));
+    assert_eq!(
+        rt.state.active_page.as_ref().map(|p| p.filename.as_str()),
+        Some("Alpha.md")
+    );
+    assert!(rt.state.body_edit.text.contains("Body line"));
+    assert_clean(&rt);
+}
+
+#[test]
+fn native_menu_includes_quick_switcher_shortcut() {
+    let items = fosspad_lib::app::native_menu_items();
+    let item = items
+        .iter()
+        .find(|item| item.meta.id == "file-quick-switcher")
+        .expect("quick switcher menu item");
+    assert_eq!(
+        item.key_equivalent_shortcut(),
+        Some(&"mod+p".parse::<rune::Shortcut>().unwrap())
+    );
+}
+
+#[test]
 fn tags_add_and_remove_persist_to_frontmatter() {
     let (dir, recent, ws) = sample_workspace("tags");
     let path = ws.join("work/General/Alpha.md");

@@ -597,14 +597,12 @@ fn sidebar(s: &State, r: &ResolvedTheme) -> El {
                             .fill(Color::TRANSPARENT)
                             .hover_fill(r.bg_hover)
                             .on_press(move |s: &mut State, tx: &mut Tx| {
-                                if s.active_page
-                                    .as_ref()
-                                    .is_some_and(|p| p.filename == filename_rename)
-                                {
-                                    s.open_rename_page();
-                                } else {
-                                    s.select_page(&nb_rename, &sec_rename, &filename_rename, tx);
-                                }
+                                s.open_rename_page_at(
+                                    &nb_rename,
+                                    &sec_rename,
+                                    &filename_rename,
+                                    tx,
+                                );
                             })
                             .child(text("✎").font(type_::LABEL).color(r.text_secondary)),
                     )
@@ -906,7 +904,7 @@ fn editor_area(s: &State, r: &ResolvedTheme) -> El {
                 )
         }
         EditorMode::Preview => {
-            let source = wikilink_preview_markdown(&super::State::current_markdown(s));
+            let source = wikilink_preview_markdown(&s.preview_markdown());
             let style = MarkdownStyle::from_kit(&kit);
             let preview = Markdown::new(source)
                 .key("preview-markdown")
@@ -2008,7 +2006,7 @@ fn settings_git_tab(s: &State, st: &SettingsState, r: &ResolvedTheme) -> El {
             )
             .child(
                 btn("git-clone-btn", "Clone", r, false)
-                    .on_press(|s: &mut State| s.settings_git_clone()),
+                    .on_press(|s: &mut State, tx: &mut Tx| s.settings_git_clone(tx)),
             ),
     );
 
