@@ -48,7 +48,13 @@ pub fn expand_tilde(raw: &str) -> Result<String, String> {
 
 pub fn slugify(name: &str) -> String {
     name.chars()
-        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
         .collect::<String>()
         .to_lowercase()
 }
@@ -119,7 +125,7 @@ pub fn load_workspace(workspace_path: &str) -> Result<Workspace, String> {
             let mut page_entries: Vec<_> = fs::read_dir(&sec_path)
                 .map_err(|e| e.to_string())?
                 .filter_map(|e| e.ok())
-                .filter(|e| e.path().extension().map_or(false, |ext| ext == "md"))
+                .filter(|e| e.path().extension().is_some_and(|ext| ext == "md"))
                 .collect();
             page_entries.sort_by_key(|e| e.file_name());
 
@@ -175,8 +181,11 @@ pub fn save_page(
     filename: &str,
     content: &str,
 ) -> Result<(), String> {
-    fs::write(page_path(workspace_path, notebook, section, filename), content)
-        .map_err(|e| e.to_string())
+    fs::write(
+        page_path(workspace_path, notebook, section, filename),
+        content,
+    )
+    .map_err(|e| e.to_string())
 }
 
 pub fn create_notebook(workspace_path: &str, name: &str, color: &str) -> Result<String, String> {
@@ -378,7 +387,10 @@ pub(crate) mod tests {
 
         let renamed = rename_page(&root, &slug, "Ideas", &filename, "Plan").unwrap();
         assert_eq!(renamed, "Plan.md");
-        assert_eq!(read_page(&root, &slug, "Ideas", "Plan.md").unwrap(), "# Roadmap\n");
+        assert_eq!(
+            read_page(&root, &slug, "Ideas", "Plan.md").unwrap(),
+            "# Roadmap\n"
+        );
 
         delete_page(&root, &slug, "Ideas", "Plan.md").unwrap();
         delete_section(&root, &slug, "Ideas").unwrap();
@@ -404,13 +416,9 @@ pub(crate) mod tests {
         fs::create_dir_all(&src_dir).unwrap();
         let src = src_dir.join("Imported.md");
         fs::write(&src, "# Imported\n").unwrap();
-        let imported = import_markdown_files(
-            &root,
-            "nb",
-            "sec",
-            &[src.to_string_lossy().to_string()],
-        )
-        .unwrap();
+        let imported =
+            import_markdown_files(&root, "nb", "sec", &[src.to_string_lossy().to_string()])
+                .unwrap();
         assert_eq!(imported, vec!["Imported.md".to_string()]);
         assert_eq!(
             fs::read_to_string(dir.path().join("nb/sec/Imported.md")).unwrap(),

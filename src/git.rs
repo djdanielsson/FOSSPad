@@ -50,7 +50,9 @@ pub fn git_status(workspace_path: &str) -> Result<GitStatus, String> {
         .output()
         .map_err(|e| e.to_string())?;
     let branch = if branch_out.status.success() {
-        String::from_utf8_lossy(&branch_out.stdout).trim().to_string()
+        String::from_utf8_lossy(&branch_out.stdout)
+            .trim()
+            .to_string()
     } else {
         String::new()
     };
@@ -81,8 +83,14 @@ pub fn git_status(workspace_path: &str) -> Result<GitStatus, String> {
     let (behind, ahead) = if ab_out.status.success() {
         let s = String::from_utf8_lossy(&ab_out.stdout);
         let mut parts = s.split_whitespace();
-        let left = parts.next().and_then(|x| x.parse::<usize>().ok()).unwrap_or(0);
-        let right = parts.next().and_then(|x| x.parse::<usize>().ok()).unwrap_or(0);
+        let left = parts
+            .next()
+            .and_then(|x| x.parse::<usize>().ok())
+            .unwrap_or(0);
+        let right = parts
+            .next()
+            .and_then(|x| x.parse::<usize>().ok())
+            .unwrap_or(0);
         (left, right)
     } else {
         (0, 0)
@@ -155,10 +163,16 @@ pub fn git_commit_and_push(workspace_path: &str, message: &str) -> Result<String
     let settings = settings_for(workspace_path);
 
     git_output_success(root, &["add", "-A"])?;
-    let commit_msg = if message.is_empty() { "Update" } else { message };
+    let commit_msg = if message.is_empty() {
+        "Update"
+    } else {
+        message
+    };
 
     let mut commit_cmd = Command::new("git");
-    commit_cmd.current_dir(root).args(["commit", "-m", commit_msg]);
+    commit_cmd
+        .current_dir(root)
+        .args(["commit", "-m", commit_msg]);
     if let Some(ref gpg_path) = settings.git.gpg_key_path {
         if !gpg_path.is_empty() {
             commit_cmd.args(["-S"]);
@@ -339,7 +353,11 @@ mod tests {
             .unwrap();
         assert!(bare.status.success());
         git_set_remote(&root, remote_dir.to_str().unwrap()).unwrap();
-        git(dir.path(), &["config", "--local", "push.autoSetupRemote", "true"]).unwrap();
+        git(
+            dir.path(),
+            &["config", "--local", "push.autoSetupRemote", "true"],
+        )
+        .unwrap();
 
         let out = git_commit_and_push(&root, "Initial note").unwrap();
         assert!(!out.is_empty());

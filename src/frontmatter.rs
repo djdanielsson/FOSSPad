@@ -30,10 +30,17 @@ impl FrontMatterDocument {
 /// fences, and returns the original content as the body when no complete front-matter block is
 /// present.
 pub fn split_document(content: &str) -> FrontMatterDocument {
-    let bom_len = if content.starts_with('\u{feff}') { '\u{feff}'.len_utf8() } else { 0 };
+    let bom_len = if content.starts_with('\u{feff}') {
+        '\u{feff}'.len_utf8()
+    } else {
+        0
+    };
     let rest_after_bom = &content[bom_len..];
     if !rest_after_bom.starts_with("---") {
-        return FrontMatterDocument { prefix: String::new(), body: content.to_string() };
+        return FrontMatterDocument {
+            prefix: String::new(),
+            body: content.to_string(),
+        };
     }
     let after_open = &rest_after_bom[3..];
     let body_start_rel = if after_open.starts_with("\r\n") {
@@ -41,7 +48,10 @@ pub fn split_document(content: &str) -> FrontMatterDocument {
     } else if after_open.starts_with('\n') {
         1
     } else {
-        return FrontMatterDocument { prefix: String::new(), body: content.to_string() };
+        return FrontMatterDocument {
+            prefix: String::new(),
+            body: content.to_string(),
+        };
     };
     let search_from = bom_len + 3 + body_start_rel;
     let tail = &content[search_from..];
@@ -54,7 +64,10 @@ pub fn split_document(content: &str) -> FrontMatterDocument {
             };
         }
     }
-    FrontMatterDocument { prefix: String::new(), body: content.to_string() }
+    FrontMatterDocument {
+        prefix: String::new(),
+        body: content.to_string(),
+    }
 }
 
 /// Concatenate a preserved front-matter prefix and a body.
@@ -81,10 +94,9 @@ pub fn split_frontmatter(content: &str) -> Option<(String, String)> {
         (&rest[..pos], rest[pos + 7..].to_string())
     } else if let Some(pos) = rest.find("\n---\r\n") {
         (&rest[..pos], rest[pos + 6..].to_string())
-    } else if let Some(pos) = rest.find("\n---\n") {
-        (&rest[..pos], rest[pos + 5..].to_string())
     } else {
-        return None;
+        let pos = rest.find("\n---\n")?;
+        (&rest[..pos], rest[pos + 5..].to_string())
     };
 
     Some((fm_raw.trim().to_string(), body))
@@ -117,11 +129,7 @@ pub fn set_yaml_tags_in_frontmatter(fm: &str, tags: &[String]) -> String {
     let mut map: serde_yaml::Mapping = serde_yaml::from_str(fm).unwrap_or_default();
     map.insert(
         YamlValue::String("tags".to_string()),
-        YamlValue::Sequence(
-            tags.iter()
-                .map(|t| YamlValue::String(t.clone()))
-                .collect(),
-        ),
+        YamlValue::Sequence(tags.iter().map(|t| YamlValue::String(t.clone())).collect()),
     );
     serde_yaml::to_string(&YamlValue::Mapping(map)).unwrap_or_else(|_| "---\n".to_string())
 }
@@ -181,12 +189,18 @@ mod tests {
         assert_eq!(parsed["title"].as_str(), Some("Hello"));
         assert_eq!(parsed["author"].as_str(), Some("Ada"));
         assert_eq!(parsed["tags"][0].as_str(), Some("project"));
-        assert_eq!(yaml_tags_from_frontmatter(&updated), vec!["project".to_string()]);
+        assert_eq!(
+            yaml_tags_from_frontmatter(&updated),
+            vec!["project".to_string()]
+        );
     }
 
     #[test]
     fn tags_accept_single_string_and_ignore_invalid_yaml() {
-        assert_eq!(yaml_tags_from_frontmatter("tags: solo"), vec!["solo".to_string()]);
+        assert_eq!(
+            yaml_tags_from_frontmatter("tags: solo"),
+            vec!["solo".to_string()]
+        );
         assert!(yaml_tags_from_frontmatter("not: [valid").is_empty());
         assert!(yaml_tags_from_frontmatter("title: none").is_empty());
     }

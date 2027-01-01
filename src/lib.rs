@@ -4,6 +4,9 @@
 //! dependency on any webview or IPC layer and can be reused by tests, CLI tools, or other
 //! front ends.
 
+extern crate self as fosspad_lib;
+
+pub mod app;
 pub mod credentials;
 pub mod frontmatter;
 pub mod git;

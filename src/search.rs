@@ -39,7 +39,7 @@ fn walk_markdown_files(root: &Path, out: &mut Vec<PathBuf>) -> Result<(), String
                 continue;
             }
             walk_markdown_files(&path, out)?;
-        } else if path.extension().map_or(false, |e| e == "md") {
+        } else if path.extension().is_some_and(|e| e == "md") {
             out.push(path);
         }
     }
@@ -63,7 +63,12 @@ fn relative_md_parts(workspace: &Path, file: &Path) -> (String, String, String, 
     match components.len() {
         0 | 1 => (String::new(), String::new(), page_name, filename),
         2 => (components[0].clone(), String::new(), page_name, filename),
-        _ => (components[0].clone(), components[1].clone(), page_name, filename),
+        _ => (
+            components[0].clone(),
+            components[1].clone(),
+            page_name,
+            filename,
+        ),
     }
 }
 

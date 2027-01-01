@@ -34,7 +34,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "9f9132181eb085734aa2e
     "virtual-list",
     "x11",
 ] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "9f9132181eb085734aa2e324b18415daea76f058", default-features = false, features = ["markdown", "syntax", "mermaid"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "9f9132181eb085734aa2e324b18415daea76f058", default-features = false, features = ["code-editor", "markdown", "syntax", "mermaid"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"

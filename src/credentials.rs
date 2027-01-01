@@ -72,8 +72,8 @@ pub fn decrypt_value(enc: &EncryptedCredentials) -> Result<String, String> {
     let key_bytes = derive_key(&salt);
     let key = Key::<Aes256Gcm>::from(key_bytes);
     let cipher = Aes256Gcm::new(&key);
-    let nonce = Nonce::try_from(nonce_bytes.as_slice())
-        .map_err(|_| "invalid nonce length".to_string())?;
+    let nonce =
+        Nonce::try_from(nonce_bytes.as_slice()).map_err(|_| "invalid nonce length".to_string())?;
     let plaintext = cipher
         .decrypt(&nonce, ct.as_ref())
         .map_err(|e| format!("decryption failed: {e}"))?;
@@ -81,7 +81,9 @@ pub fn decrypt_value(enc: &EncryptedCredentials) -> Result<String, String> {
 }
 
 pub fn credentials_path(workspace_path: &str) -> PathBuf {
-    PathBuf::from(workspace_path).join(".notedesk").join("credentials.json")
+    PathBuf::from(workspace_path)
+        .join(".notedesk")
+        .join("credentials.json")
 }
 
 pub fn load_credentials(workspace_path: &str) -> GitCredentials {

@@ -133,7 +133,9 @@ pub fn default_settings() -> Settings {
 
 /// Path of the settings file for a workspace.
 pub fn settings_path(workspace_path: &str) -> PathBuf {
-    PathBuf::from(workspace_path).join(".notedesk").join("settings.json")
+    PathBuf::from(workspace_path)
+        .join(".notedesk")
+        .join("settings.json")
 }
 
 pub fn load_settings(workspace_path: &str) -> Result<Settings, String> {
