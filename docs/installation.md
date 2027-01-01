@@ -1,109 +1,105 @@
 # Installation
 
-FOSSPad provides pre-built binaries for macOS, Linux, and Windows. Grab the latest from the [Releases page](https://github.com/anthropics/note-desk/releases) or from CI artifacts on the [Actions tab](https://github.com/anthropics/note-desk/actions).
+FOSSPad provides pre-built binary archives for macOS, Linux, and Windows. Download the latest from the [Releases page](https://github.com/djdanielsson/FOSSPad/releases) or from CI artifacts on the [Actions tab](https://github.com/djdanielsson/FOSSPad/actions).
+
+Release archives contain the raw `fosspad` executable — there are no OS installers (`.dmg`, `.deb`, `.AppImage`, `.msi`, `.exe`). Extract the archive and run the binary from anywhere, or place it on your `PATH`.
 
 ---
 
 ## macOS (Apple Silicon)
 
-**Formats:** `.dmg`, `.app`
+**Archive:** `FOSSPad-<version>-macOS-arm64.tar.gz`
 
-### Install from DMG
+```bash
+tar -xzf FOSSPad-<version>-macOS-arm64.tar.gz
+./fosspad
+```
 
-1. Download `FOSSPad_<version>_aarch64.dmg`.
-2. Open the DMG and drag **FOSSPad** into your Applications folder.
-3. Close the DMG.
+To install system-wide, move the binary to `/usr/local/bin` or `/Applications` and run it from
+there.
 
 ### Remove Quarantine
 
-The app is not signed with an Apple Developer certificate. macOS will block it on first launch. Run this once after installing:
+Release binaries are not signed or notarized with an Apple Developer certificate. If macOS blocks
+the binary on first launch, remove the quarantine attribute:
 
 ```bash
-xattr -d com.apple.quarantine /Applications/FOSSPad.app
+xattr -d com.apple.quarantine ./fosspad
 ```
 
-Alternatively, right-click the app in Finder → Open, then click "Open" in the dialog that appears. You only need to do this once.
-
-### Verify the App Works
-
-Double-click FOSSPad in Applications. If you see a "damaged" error, the quarantine attribute was not removed — re-run the `xattr` command above.
+Alternatively, right-click the binary in Finder → Open, then confirm. You only need to do this once.
 
 ---
 
 ## Linux
 
-**Formats:** `.deb` (x64 and arm64), `.AppImage` (x64 and arm64)
+**Archives:**
 
-### Debian / Ubuntu (.deb)
-
-```bash
-sudo dpkg -i FOSSPad_<version>_amd64.deb
-# or for ARM64:
-sudo dpkg -i FOSSPad_<version>_arm64.deb
-```
-
-If there are missing dependencies:
+- `FOSSPad-<version>-Linux-x64.tar.gz`
+- `FOSSPad-<version>-Linux-arm64.tar.gz`
 
 ```bash
-sudo apt-get install -f
+tar -xzf FOSSPad-<version>-Linux-x64.tar.gz
+./fosspad
 ```
 
-### AppImage (any distro)
+You can move the binary anywhere, for example to `~/.local/bin/fosspad`.
 
-```bash
-chmod +x FOSSPad_<version>_amd64.AppImage
-./FOSSPad_<version>_amd64.AppImage
-```
+### Runtime Libraries
 
-The AppImage is fully portable — no installation needed. You can move it anywhere.
+Rune loads keyboard and windowing libraries at runtime. Install them if the app does not start:
 
-### System Dependencies
-
-If building from source or if the app fails to launch, ensure you have the WebKitGTK runtime:
-
-| Distro | Package |
+| Distro | Packages |
 | --- | --- |
-| Fedora | `webkit2gtk4.1` |
-| Ubuntu / Debian | `libwebkit2gtk-4.1-0` |
-| Arch | `webkit2gtk-4.1` |
+| Ubuntu / Debian | `sudo apt-get install libxkbcommon0 libwayland-client0` (plus `libxkbcommon-x11-0` and `mesa-vulkan-drivers` for X11 or software Vulkan) |
+| Fedora | `sudo dnf install libxkbcommon wayland-client` |
+| Arch | `sudo pacman -S libxkbcommon wayland` |
 
 ---
 
 ## Windows
 
-**Formats:** `.exe` (NSIS installer), `.msi`
+**Archive:** `FOSSPad-<version>-Windows-x64.zip`
 
-### NSIS Installer
+1. Extract `fosspad.exe` from the zip.
+2. Run `fosspad.exe` from the extracted folder, or move it to a folder on your `PATH`.
 
-1. Download `FOSSPad_<version>_x64-setup.exe`.
-2. Run the installer. It installs to `C:\Program Files\FOSSPad\` by default.
-3. Launch FOSSPad from the Start Menu.
+**Requirements:** Windows 10 or later.
 
-### MSI Installer
+---
 
-1. Download `FOSSPad_<version>_x64_en-US.msi`.
-2. Double-click to install.
+## Building from Source
 
-### Requirements
+If no binary matches your platform, build from source with [Rust](https://rustup.rs) 1.99 or newer:
 
-- **Windows 10** or later.
-- **WebView2** runtime (pre-installed on most Windows 10+ systems). If not present, the installer will prompt you to download it from [Microsoft](https://developer.microsoft.com/en-us/microsoft-edge/webview2/).
+```bash
+git clone https://github.com/djdanielsson/FOSSPad.git
+cd FOSSPad
+cargo build --release
+# Binary: target/release/fosspad (fosspad.exe on Windows)
+```
+
+Or install directly into Cargo's bin directory:
+
+```bash
+cargo install --path .
+```
+
+See [development.md](development.md) for system prerequisites and headless verification commands.
 
 ---
 
 ## Verifying Downloads
 
-All release assets are built by GitHub Actions from the public source. You can compare file hashes against the CI logs if you want to verify integrity.
+All release assets are built by GitHub Actions from the public source. You can compare file hashes
+against the CI logs if you want to verify integrity.
 
 ## Updating
 
-FOSSPad does not auto-update. To update, download the new version from the Releases page and replace the existing installation. Your workspace data is stored separately and will not be affected.
+FOSSPad does not auto-update. To update, download the new version from the Releases page and
+replace the existing binary. Your workspace data is stored separately and will not be affected.
 
 ## Uninstalling
 
-- **macOS**: Drag FOSSPad from Applications to Trash.
-- **Linux (deb):** `sudo dpkg -r fosspad`
-- **Linux (AppImage):** Delete the AppImage file.
-- **Windows:** Use "Add or Remove Programs" in Settings.
-
-Your workspace folder and notes are independent of the application and will remain on disk.
+Delete the `fosspad` binary. Your workspace folder and notes are independent of the application
+and will remain on disk.

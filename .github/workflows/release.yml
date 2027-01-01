@@ -12,7 +12,7 @@ permissions:
   contents: write
 
 env:
-  RUST_VERSION: "1.95.0"
+  RUST_VERSION: "1.99.0"
 
 jobs:
   prepare:
@@ -28,25 +28,28 @@ jobs:
       - id: version
         run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-
-      - name: Update version references
+      - name: Update version in Cargo.toml and Cargo.lock
+        shell: bash
         run: |
           VERSION="${{ steps.version.outputs.version }}"
-          jq --arg v "$VERSION" '.version = $v' package.json > package.json.tmp && mv package.json.tmp package.json
-          jq --arg v "$VERSION" '.version = $v' src-tauri/tauri.conf.json > tauri.conf.json.tmp && mv tauri.conf.json.tmp src-tauri/tauri.conf.json
-          sed -i.bak "s/^version = \".*\"/version = \"$VERSION\"/" src-tauri/Cargo.toml && rm -f src-tauri/Cargo.toml.bak
-          npm install --package-lock-only
-          cd src-tauri && cargo generate-lockfile 2>/dev/null || true
+          sed -i.bak -E "s/^version = \".*\"/version = \"$VERSION\"/" Cargo.toml && rm -f Cargo.toml.bak
+          awk -v v="$VERSION" '
+            $0 == "name = \"fosspad\"" {
+              print
+              if ((getline line) > 0) {
+                sub(/^version = ".*"/, "version = \"" v "\"", line)
+                print line
+                next
+              }
+            }
+            { print }
+          ' Cargo.lock > Cargo.lock.tmp && mv Cargo.lock.tmp Cargo.lock
 
       - name: Commit version bump
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add -A
+          git add Cargo.toml Cargo.lock
           git diff --cached --quiet || git commit -m "chore: bump version to ${{ steps.version.outputs.version }}"
           git push origin HEAD:main || true
 
@@ -67,242 +70,96 @@ jobs:
               --generate-notes
           fi
 
-  build-macos-arm64:
+  build:
     needs: prepare
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS-arm64
+            os: macos-26
+            target: aarch64-apple-darwin
+            archive: FOSSPad-macOS-arm64.tar.gz
+          - name: Linux-x64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            archive: FOSSPad-Linux-x64.tar.gz
+          - name: Linux-arm64
+            os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            archive: FOSSPad-Linux-arm64.tar.gz
+          - name: Windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive: FOSSPad-Windows-x64.zip
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.ref }}
           fetch-depth: 0
 
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
+      - name: Install Linux runtime dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon0 libwayland-client0
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.95.0
+        uses: dtolnay/rust-toolchain@1.99.0
         with:
-          targets: aarch64-apple-darwin
+          targets: ${{ matrix.target }}
 
       - name: Sync version to release tag
         shell: bash
         run: |
           # Build the tagged commit (not main, which may have moved on) and
           # apply the same version bump as the prepare job so the binaries
-          # report the release version. Lockfiles are regenerated so that
-          # `npm ci` stays in sync.
+          # report the release version.
           VERSION="${{ needs.prepare.outputs.version }}"
-          jq --arg v "$VERSION" '.version = $v' package.json > package.json.tmp && mv package.json.tmp package.json
-          jq --arg v "$VERSION" '.version = $v' src-tauri/tauri.conf.json > tauri.conf.json.tmp && mv tauri.conf.json.tmp src-tauri/tauri.conf.json
-          sed -i.bak "s/^version = \".*\"/version = \"$VERSION\"/" src-tauri/Cargo.toml && rm -f src-tauri/Cargo.toml.bak
-          npm install --package-lock-only
-          cd src-tauri && cargo generate-lockfile 2>/dev/null || true
+          sed -i.bak -E "s/^version = \".*\"/version = \"$VERSION\"/" Cargo.toml && rm -f Cargo.toml.bak
+          awk -v v="$VERSION" '
+            $0 == "name = \"fosspad\"" {
+              print
+              if ((getline line) > 0) {
+                sub(/^version = ".*"/, "version = \"" v "\"", line)
+                print line
+                next
+              }
+            }
+            { print }
+          ' Cargo.lock > Cargo.lock.tmp && mv Cargo.lock.tmp Cargo.lock
 
       - name: Rust cache
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: "./src-tauri -> target"
+          workspaces: ". -> target"
 
-      - name: Install npm dependencies
-        run: npm ci
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }}
 
-      - name: Generate app icons
-        run: npx tauri icon app-icon.png
+      - name: Ad-hoc sign macOS binary
+        if: runner.os == 'macOS'
+        run: codesign --force --sign - "target/${{ matrix.target }}/release/fosspad"
 
-      - name: Build Tauri app
-        uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          args: --target aarch64-apple-darwin
-
-      - name: Re-sign app bundle
-        run: codesign --force --deep --sign - --entitlements src-tauri/Entitlements.plist "src-tauri/target/aarch64-apple-darwin/release/bundle/macos/FOSSPad.app"
-
-      - name: Zip .app for release
-        run: cd src-tauri/target/aarch64-apple-darwin/release/bundle/macos && zip -r FOSSPad-macOS-arm64.app.zip FOSSPad.app
-
-      - name: Upload assets to release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release upload "${{ github.ref_name }}" --clobber \
-            src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/FOSSPad_*.dmg \
-            src-tauri/target/aarch64-apple-darwin/release/bundle/macos/FOSSPad-macOS-arm64.app.zip
-
-  build-linux-x64:
-    needs: prepare
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.ref }}
-          fetch-depth: 0
-
-      - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.95.0
-
-      - name: Sync version to release tag
+      - name: Package archive (Unix)
+        if: runner.os != 'Windows'
         shell: bash
         run: |
-          # Build the tagged commit (not main, which may have moved on) and
-          # apply the same version bump as the prepare job so the binaries
-          # report the release version. Lockfiles are regenerated so that
-          # `npm ci` stays in sync.
-          VERSION="${{ needs.prepare.outputs.version }}"
-          jq --arg v "$VERSION" '.version = $v' package.json > package.json.tmp && mv package.json.tmp package.json
-          jq --arg v "$VERSION" '.version = $v' src-tauri/tauri.conf.json > tauri.conf.json.tmp && mv tauri.conf.json.tmp src-tauri/tauri.conf.json
-          sed -i.bak "s/^version = \".*\"/version = \"$VERSION\"/" src-tauri/Cargo.toml && rm -f src-tauri/Cargo.toml.bak
-          npm install --package-lock-only
-          cd src-tauri && cargo generate-lockfile 2>/dev/null || true
+          mkdir -p dist
+          cp "target/${{ matrix.target }}/release/fosspad" dist/fosspad
+          tar -czf "dist/${{ matrix.archive }}" -C dist fosspad
 
-      - name: Rust cache
-        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: "./src-tauri -> target"
-
-      - name: Install npm dependencies
-        run: npm ci
-
-      - name: Generate app icons
-        run: npx tauri icon app-icon.png
-
-      - name: Build Tauri app
-        uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Package archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/fosspad.exe" "dist/fosspad.exe"
+          Compress-Archive -Path "dist/fosspad.exe" -DestinationPath "dist/${{ matrix.archive }}" -Force
 
       - name: Upload assets to release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release upload "${{ github.ref_name }}" --clobber \
-            src-tauri/target/release/bundle/deb/*.deb \
-            src-tauri/target/release/bundle/appimage/*.AppImage
-
-  build-linux-arm64:
-    needs: prepare
-    runs-on: ubuntu-22.04-arm
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.ref }}
-          fetch-depth: 0
-
-      - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.95.0
-
-      - name: Sync version to release tag
         shell: bash
-        run: |
-          # Build the tagged commit (not main, which may have moved on) and
-          # apply the same version bump as the prepare job so the binaries
-          # report the release version. Lockfiles are regenerated so that
-          # `npm ci` stays in sync.
-          VERSION="${{ needs.prepare.outputs.version }}"
-          jq --arg v "$VERSION" '.version = $v' package.json > package.json.tmp && mv package.json.tmp package.json
-          jq --arg v "$VERSION" '.version = $v' src-tauri/tauri.conf.json > tauri.conf.json.tmp && mv tauri.conf.json.tmp src-tauri/tauri.conf.json
-          sed -i.bak "s/^version = \".*\"/version = \"$VERSION\"/" src-tauri/Cargo.toml && rm -f src-tauri/Cargo.toml.bak
-          npm install --package-lock-only
-          cd src-tauri && cargo generate-lockfile 2>/dev/null || true
-
-      - name: Rust cache
-        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: "./src-tauri -> target"
-
-      - name: Install npm dependencies
-        run: npm ci
-
-      - name: Generate app icons
-        run: npx tauri icon app-icon.png
-
-      - name: Build Tauri app
-        uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload assets to release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release upload "${{ github.ref_name }}" --clobber \
-            src-tauri/target/release/bundle/deb/*.deb \
-            src-tauri/target/release/bundle/appimage/*.AppImage
-
-  build-windows-x64:
-    needs: prepare
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.ref }}
-          fetch-depth: 0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.95.0
-
-      - name: Sync version to release tag
-        shell: bash
-        run: |
-          # Build the tagged commit (not main, which may have moved on) and
-          # apply the same version bump as the prepare job so the binaries
-          # report the release version. Lockfiles are regenerated so that
-          # `npm ci` stays in sync.
-          VERSION="${{ needs.prepare.outputs.version }}"
-          jq --arg v "$VERSION" '.version = $v' package.json > package.json.tmp && mv package.json.tmp package.json
-          jq --arg v "$VERSION" '.version = $v' src-tauri/tauri.conf.json > tauri.conf.json.tmp && mv tauri.conf.json.tmp src-tauri/tauri.conf.json
-          sed -i.bak "s/^version = \".*\"/version = \"$VERSION\"/" src-tauri/Cargo.toml && rm -f src-tauri/Cargo.toml.bak
-          npm install --package-lock-only
-          cd src-tauri && cargo generate-lockfile 2>/dev/null || true
-
-      - name: Rust cache
-        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: "./src-tauri -> target"
-
-      - name: Install npm dependencies
-        run: npm ci
-
-      - name: Generate app icons
-        run: npx tauri icon app-icon.png
-
-      - name: Build Tauri app
-        uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload assets to release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release upload "${{ github.ref_name }}" --clobber `
-            (Get-Item src-tauri/target/release/bundle/nsis/*.exe).FullName `
-            (Get-Item src-tauri/target/release/bundle/msi/*.msi).FullName
+        run: gh release upload "${{ github.ref_name }}" --clobber "dist/${{ matrix.archive }}"

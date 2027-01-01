@@ -1,178 +1,187 @@
 # Architecture
 
-FOSSPad is a desktop application built with [Tauri v2](https://v2.tauri.app/) (Rust backend) and a React + TypeScript frontend. The two halves communicate through Tauri's `invoke` IPC mechanism.
+FOSSPad is a native Rust desktop application built on the [Rune](https://github.com/anomalyco/rune) UI framework. It is a single Cargo crate: the UI, workspace logic, search, Git integration, settings, and credential storage all live in `src/`, with no webview, JavaScript, or IPC boundary.
 
 ## High-Level Diagram
 
 ```text
-┌──────────────────────────────────────────────────┐
-│                    Tauri Shell                   │
-│  ┌────────────────────┐  ┌─────────────────────┐ │
-│  │   React Frontend   │  │    Rust Backend     │ │
-│  │  (Vite + TS + CSS) │◄─┤  (src-tauri/src/)   │ │
-│  │                    │  │                     │ │
-│  │  App.tsx           │  │  lib.rs             │ │
-│  │  ├─ NotebookTabs   │  │  ├─ Workspace I/O   │ │
-│  │  ├─ SectionTabs    │  │  ├─ CRUD commands   │ │
-│  │  ├─ PageList       │  │  ├─ Search engine   │ │
-│  │  ├─ Editor         │  │  ├─ Tag system      │ │
-│  │  ├─ SearchPanel    │  │  ├─ Git operations  │ │
-│  │  ├─ SettingsPanel  │  │  ├─ Settings I/O    │ │
-│  │  └─ TagEditor      │  │  └─ Credential mgmt │ │
-│  └────────────────────┘  └─────────────────────┘ │
-│              ▲                     │             │
-│              │    invoke / IPC     │             │
-│              └─────────────────────┘             │
-└──────────────────────────────────────────────────┘
-              │
-              ▼
-    ┌───────────────────┐
-    │   Filesystem      │
-    │  (Markdown files) │
-    └───────────────────┘
+┌──────────────────────────────────────────────────────┐
+│                    FOSSPad binary                    │
+│  ┌─────────────────────┐   ┌──────────────────────┐  │
+│  │   Rune UI (src/app) │   │  Backend (src/*.rs)  │  │
+│  │                     │   │                      │  │
+│  │  mod.rs             │──►│  workspace.rs        │  │
+│  │  ├─ State, actions  │   │  frontmatter.rs      │  │
+│  │  ├─ overlays/dialogs│   │  search.rs           │  │
+│  │  ├─ native menus    │   │  git.rs              │  │
+│  │  └─ App spec/entry  │   │  credentials.rs      │  │
+│  │  view.rs            │   │  settings.rs         │  │
+│  │  ├─ element tree    │   │  recent.rs           │  │
+│  │  model.rs           │   │                      │  │
+│  │  theme.rs           │   │                      │  │
+│  └─────────────────────┘   └──────────────────────┘  │
+└──────────────────────────────┬───────────────────────┘
+                               │
+                               ▼
+                    ┌─────────────────────┐
+                    │    Filesystem       │
+                    │  (Markdown files,   │
+                    │   .notedesk/, git)  │
+                    └─────────────────────┘
 ```
 
 ## Directory Layout
 
 ```text
-note-desk/
-├── src/                        # React frontend
-│   ├── main.tsx                # Entry point — renders App inside WorkspaceProvider
-│   ├── App.tsx                 # Root component — layout, theme application, routing
-│   ├── types.ts                # Shared TypeScript interfaces (Workspace, Notebook, etc.)
-│   ├── hooks/
-│   │   └── useWorkspace.tsx    # React context + state for the active workspace
-│   ├── utils/
-│   │   └── api.ts              # Tauri invoke wrappers — typed frontend → backend calls
-│   ├── components/
-│   │   ├── NotebookTabs.tsx    # Horizontal notebook tab bar with color indicators
-│   │   ├── SectionTabs.tsx     # Section tab bar within a notebook
-│   │   ├── PageList.tsx        # Sidebar page list for the active section
-│   │   ├── Editor.tsx          # Editor shell: toolbar, tags, backlinks; hosts MdxEditor
-│   │   ├── MdxEditor.tsx       # MDXEditor (Lexical) WYSIWYG Markdown editor
-│   │   ├── wikilink/           # Custom `[[wiki-link]]` node, transform, plugin + autocomplete
-│   │   ├── embeds/             # Mermaid code-block preview + YouTube bare-URL embeds
-│   │   ├── SearchPanel.tsx     # Full-text search overlay
-│   │   ├── SettingsPanel.tsx   # Theme + Git settings dialog
-│   │   ├── TagEditor.tsx       # YAML front-matter tag editor
-│   │   └── WelcomeScreen.tsx   # First-launch workspace picker
-│   └── styles/
-│       ├── global.css          # Base styles and resets
-│       └── variables.css       # CSS custom properties (theme tokens)
-├── src-tauri/                  # Rust backend
-│   ├── Cargo.toml              # Rust dependencies
-│   ├── tauri.conf.json         # Tauri app config (window, bundle, plugins)
-│   ├── Entitlements.plist      # macOS entitlements for code signing
-│   ├── src/
-│   │   ├── main.rs             # Binary entry point
-│   │   └── lib.rs              # All Tauri commands (single-file backend)
-│   └── icons/                  # Generated app icons (all sizes)
-├── public/                     # Static assets served by Vite
+FOSSPad/
+├── Cargo.toml                  # Sole crate manifest; pins Rune and feature flags
+├── Cargo.lock                  # Locked dependency graph
+├── src/
+│   ├── main.rs                 # Binary entry point — calls fosspad_lib::app::run()
+│   ├── lib.rs                  # Library root and public re-exports
+│   ├── app/
+│   │   ├── mod.rs              # State, actions, dialogs, menus, spec, run()
+│   │   ├── view.rs             # Rune element tree for every screen and overlay
+│   │   ├── model.rs            # Page lookup, wiki-link trigger, quick-switch fuzzy scoring
+│   │   └── theme.rs            # Presets, color math, ResolvedTheme
+│   ├── workspace.rs            # Workspace/notebook/section/page CRUD and slugify
+│   ├── frontmatter.rs          # YAML front-matter split/join and tag helpers
+│   ├── search.rs               # Full-text search, tag search, backlinks, page tags
+│   ├── git.rs                  # Git CLI wrappers (status, init, clone, commit/push, pull)
+│   ├── credentials.rs          # AES-256-GCM encrypted Git credential storage
+│   ├── settings.rs             # Persisted theme/git/editor settings
+│   └── recent.rs               # Recent workspace list
+├── tests/
+│   └── app_ui.rs               # Headless Rune integration tests
 ├── docs/                       # Project documentation
 ├── .github/
 │   ├── workflows/
-│   │   ├── build.yml           # CI: build on push/PR (macOS, Linux, Windows)
-│   │   └── release.yml         # CD: build + GitHub Release on tag push
+│   │   ├── build.yml           # CI: fmt, check, clippy, test, platform builds
+│   │   └── release.yml         # CD: build binaries + GitHub Release on tag push
 │   └── dependabot.yml
-├── index.html                  # Vite HTML entry
-├── vite.config.ts              # Vite configuration
-├── tsconfig.json               # TypeScript config
-├── package.json                # npm scripts and dependencies
-├── scripts/
-│   └── build-macos.sh          # Convenience script for local macOS builds
-└── claude.md                   # Agent context for AI assistants
+├── claude.md                   # Agent context for AI assistants
+└── app-icon.png                # Source app icon
 ```
 
-## Frontend Architecture
+## UI Architecture
 
-### State Management
+### State and Actions
 
-All workspace state flows through `useWorkspace`, a React context defined in `src/hooks/useWorkspace.tsx`. It manages:
+All UI state lives in `State` (`src/app/mod.rs`): the loaded workspace, active
+notebook/section/page selection, editor content/mode, tag draft, search and quick-switcher state,
+overlay stack (dialogs, settings, about), toasts, and persisted settings. Actions are methods on
+`State` that mutate it and call `tx.instant()` / `tx.invalidate()` so Rune repaints. Overlays and
+modal dialogs are values of `Overlay`; confirmations for destructive actions flow through the same
+stack.
 
-- **Workspace loading** — Calls the Rust `load_workspace` command and stores the full notebook/section/page tree.
-- **Active selection** — Tracks which notebook, section, and page are currently selected.
-- **Content and auto-save** — Holds the active page's Markdown content. When content changes, a 1.5-second debounce timer triggers `save_page` via IPC.
-- **CRUD operations** — Wraps create/delete/rename for notebooks, sections, and pages. Each operation calls the Rust backend, then refreshes the workspace tree.
+`view(&State, &mut Cx<State>) -> El` (`src/app/view.rs`) is a pure rendering function: it reads
+state and builds Rune elements with callbacks that invoke the corresponding `State` actions.
+There is no retained component tree or hidden mutable view state.
 
 ### Editor
 
-The editor (`src/components/Editor.tsx` + `MdxEditor.tsx`) is MDXEditor, a
-Lexical-based WYSIWYG Markdown component with a source-mode toggle:
+The editor is Rune's `CodeEditor` (from `rune-kit`):
 
-1. **Edit** — Rich-text editing with a minimal toolbar (formatting, lists,
-   links, tables, code blocks). A diff/source toggle exposes raw Markdown
-   for power users.
-2. **Wiki-links** — `[[Page Name]]` references are folded into clickable
-   pill nodes by a custom plugin (`wikilink/`): a Lexical `TextNode`
-   subclass plus a node transform, so the on-disk syntax round-trips
-   byte-for-byte and backend backlink search keeps working. Typing `[[`
-   opens page-name autocomplete.
-3. **Embeds** — Bare YouTube URLs on their own line render as video embeds
-   (via the local embed proxy); ` ```mermaid ` fenced blocks render as SVG
-   diagrams with an edit-source toggle. Both serialize back to their
-   original Markdown.
-4. **Front-matter sidecar** — YAML front-matter is stripped before editing
-   and re-attached byte-exact on save. Tags stay managed by `TagEditor`
-   through the backend `get/set_page_tags` commands.
-
-This gives a Notion-like editing feel while keeping notes as plain
-Markdown files.
+1. **Edit mode** — Markdown editing with syntax highlighting, line numbers, line wrap, and
+   configurable font/tab size. Formatting actions (bold, italic, code, link, heading, lists,
+   quote) operate on the selection.
+2. **Source mode** — Raw Markdown source including YAML front-matter.
+3. **Preview mode** — Rendered Markdown via `rune-kit`'s `Markdown` component. YAML front-matter
+   is stripped from preview output, and `[[wiki-links]]` are transformed into links that navigate
+   within the workspace.
+4. **Wiki-links and backlinks** — Typing `[[` opens page-name autocomplete. Backlinks are
+   computed in `search.rs` by scanning all pages for references to the active page.
+5. **Front-matter sidecar** — YAML front-matter is split from the Markdown body by
+   `frontmatter.rs`, edited through the tag UI, and re-attached on save so tags and unknown
+   front-matter keys round-trip.
+6. **Auto-save** — Edits mark the page dirty; a debounced timer (`poll`) saves after the
+   configured delay. Explicit save flushes immediately.
 
 ### Theming
 
-Theme colors are stored in the workspace's `.notedesk/settings.json`. The app applies them as CSS custom properties on `document.documentElement`. Derived values (hover states, borders, muted text) are computed from the base colors using hex math utilities. Four presets are built-in (Light, Dark, Solarized, Nord), and users can customize individual color channels.
+Theme settings are stored in `.notedesk/settings.json` and loaded into `ThemeSettings`. Presets
+are built-in (`light`, `dark`, `solarized`, `nord`), with an appearance mode
+(`system`/`light`/`dark`) and optional custom colors for backgrounds, text, and accent.
+`ResolvedTheme` derives hover/border/muted values and is consumed directly by Rune styling in
+`view.rs` — there are no CSS custom properties.
 
-## Backend Architecture
+### Menus and Shortcuts
 
-The entire Rust backend lives in `src-tauri/src/lib.rs`. It exposes ~25 Tauri commands, grouped by concern:
+Native menu items are declared in `native_menu_items()` (`src/app/mod.rs`) grouped into File, Edit,
+View, and Git menus. Accelerators include `mod+o` (Open Workspace), `mod+n` (New Page), `mod+s`
+(Save), `mod+p` (Quick Switcher), `mod+f` (Search), `mod+shift+f` (Tag Search), `mod+,` (Settings),
+and `mod+q` (Quit). The same actions are reachable from in-app buttons.
 
-### Workspace I/O
+## Backend Modules
 
-- `load_workspace` — Reads the filesystem tree and returns a `Workspace` struct with all notebooks, sections, and pages.
-- `create_workspace` — Creates the root directory if needed, then loads.
+### Workspace I/O (`workspace.rs`)
 
-### Page CRUD
+`load_workspace` reads the filesystem tree into `Workspace` / `NotebookInfo` / `SectionInfo` /
+`PageInfo` structs. Notebooks are folders with a `.notebook.json` metadata file (`name`, `color`);
+sections are subfolders; pages are `.md` files. CRUD helpers (`create_workspace`,
+`create_notebook`, `create_section`, `create_page`, `delete_*`, `rename_page`, `read_page`,
+`save_page`, `import_markdown_files`) perform direct filesystem operations.
 
-- `read_page`, `save_page`, `create_page`, `delete_page`, `rename_page` — Direct filesystem operations on Markdown files.
-- `import_markdown_files` — Copies external `.md` files into a section folder.
+### Front-matter and Tags (`frontmatter.rs`, `search.rs`)
 
-### Search
+`split_document` / `join_frontmatter` separate YAML front-matter from the body while preserving
+unknown keys and line endings; `set_yaml_tags_in_frontmatter` updates only the `tags` field.
+`get_page_tags` / `set_page_tags` expose tag read/write, and `search_by_tag` scans every page's
+front-matter for matching tags.
 
-- `search_workspace` — Walks all `.md` files and performs case-insensitive line-by-line text search.
-- `search_by_tag` — Parses YAML front-matter from every file and matches against a given tag.
+### Search (`search.rs`)
 
-### Tag System
+`search_workspace` walks all `.md` files and performs case-insensitive line-by-line text search
+with page/section/notebook locations. `get_backlinks` finds pages referencing a given page name.
+Quick Switcher fuzzy matching lives in `app/model.rs`.
 
-- `get_page_tags` / `set_page_tags` — Read and write YAML front-matter `tags` arrays. The front-matter parser handles BOM, varied line endings, and preserves the document body.
+### Git (`git.rs`)
 
-### Git Operations
+Git operations shell out to the `git` CLI:
 
-- `git_init`, `git_clone`, `git_set_remote` — Repository setup.
-- `git_status` — Returns branch, changed file count, ahead/behind.
-- `git_commit_and_push` — Stages all, commits (optionally GPG-signed), and pushes. Supports SSH key and HTTPS token auth.
-- `git_pull` — Pulls from upstream with configured auth.
+- `git_init`, `git_clone`, `git_set_remote` — repository setup.
+- `git_status` — branch, changed file count, ahead/behind.
+- `git_commit_and_push` — stages all, commits, and pushes, supporting SSH keys and HTTPS tokens
+  via injected auth environment/URLs.
+- `git_pull` — pulls from upstream with configured auth.
 
-### Settings and Credentials
+Operations run off the UI thread through the app's background task handling; results are surfaced
+as toasts, status text, and workspace refreshes.
 
-- `load_settings` / `save_settings` — Persist theme and Git config to `.notedesk/settings.json`.
-- `save_git_credentials` / `load_git_credentials` / `clear_git_credentials` — AES-256-GCM encrypted credential storage. Keys are derived from a salt + the local user's environment (username + home directory).
+### Settings and Credentials (`settings.rs`, `credentials.rs`, `recent.rs`)
+
+`load_settings` / `save_settings` persist theme, git, and editor preferences to
+`.notedesk/settings.json` with defaults for missing fields. `save_git_credentials` /
+`load_git_credentials` / `clear_git_credentials` store AES-256-GCM encrypted credentials, deriving
+the key from a salt and the local user's environment (username + home directory). `recent.rs`
+maintains the recent-workspace list on the welcome screen.
+
+## Testing
+
+- Unit tests live beside backend modules (`#[cfg(test)]`) covering workspace CRUD, front-matter,
+  search, settings, credentials, Git helpers, and theme math.
+- `tests/app_ui.rs` drives the app with Rune's headless runtime (`App::headless_runtime`): it
+  creates temporary workspaces and asserts on state, accessibility trees, dialogs, editor modes,
+  tags, search, menus, and the rendered view without opening a window.
 
 ## CI/CD
 
 Two GitHub Actions workflows power the build pipeline:
 
-- **`build.yml`** — Runs on every push to `main` and on PRs. Builds for macOS ARM, Linux x64, Linux ARM64, and Windows x64. Uploads artifacts (`.dmg`, `.app`, `.deb`, `.AppImage`, `.exe`, `.msi`).
-- **`release.yml`** — Triggered by pushing a `v*` tag. Bumps version numbers across `package.json`, `tauri.conf.json`, and `Cargo.toml`, builds all platforms, then creates a GitHub Release with all binaries attached.
+- **`build.yml`** — Runs on pushes to `main`, pull requests, and manual dispatch. Runs `cargo fmt
+  --all -- --check`, `cargo check --locked`, `cargo clippy --locked --all-targets -- -D warnings`,
+  and `cargo test --locked` on Ubuntu, then builds release binaries for macOS ARM, Linux x64, Linux
+  ARM64, and Windows x64 and uploads them as artifacts.
+- **`release.yml`** — Triggered by pushing a `v*` tag. Bumps the version in `Cargo.toml` and
+  `Cargo.lock`, builds all platform binaries, creates the GitHub Release if needed, and uploads
+  `.tar.gz` (Unix) / `.zip` (Windows) binary archives.
 
 ## Key Dependencies
 
 | Layer | Dependency | Purpose |
 | --- | --- | --- |
-| Frontend | React 19 | UI framework |
-| Frontend | Milkdown 7 | Markdown rendering primitives (used for reference) |
-| Frontend | Mermaid 11 | Diagram rendering |
-| Frontend | Vite 8 | Dev server and bundler |
-| Backend | Tauri 2 | Desktop app framework |
-| Backend | serde / serde_json / serde_yaml | Serialization |
-| Backend | aes-gcm | Credential encryption |
-| Backend | sha2 | Key derivation |
+| UI | `rune` (pinned git rev) | Native UI runtime, layout, text, renderer, accessibility, headless tooling |
+| UI | `rune-kit` (`code-editor`, `markdown`, `syntax`, `mermaid`) | Editor, Markdown preview, code highlighting, Mermaid diagrams |
+| Data | `serde`, `serde_json`, `serde_yaml` | Serialization and YAML front-matter |
+| Security | `aes-gcm`, `getrandom`, `sha2`, `base64` | Credential encryption and encoding |
+| External tool | `git` CLI | Version control operations |
