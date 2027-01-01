@@ -1,16 +1,8 @@
-# Dependencies
-node_modules/
-
-# Build output
-dist/
-
-# Rust / Tauri
-src-tauri/target/
-src-tauri/gen/
+# Rust build output
+/target/
 
 # Logs
 *.log
-npm-debug.log*
 
 # OS files
 .DS_Store
@@ -26,7 +18,7 @@ Thumbs.db
 # FOSSPad workspace settings (credentials are encrypted but still excluded)
 .notedesk/credentials.json
 
-# Lock files are fine to commit (package-lock.json, Cargo.lock)
+# Lock files are fine to commit (Cargo.lock)
 .env
 .env.*
 *.pem

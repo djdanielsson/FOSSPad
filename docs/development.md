@@ -6,22 +6,33 @@ This guide covers how to build FOSSPad from source and work on the codebase.
 
 | Tool | Version | Install |
 | --- | --- | --- |
-| **Node.js** | >= 18 | [nodejs.org](https://nodejs.org) or `brew install node` |
-| **Rust** | stable (1.75+) | [rustup.rs](https://rustup.rs) |
+| **Rust** | 1.99+ (Rune's minimum supported Rust version) | [rustup.rs](https://rustup.rs) |
+| **Git** | any recent version | Used by the app's Git integration |
 | **System libraries** | (see below) | Platform package manager |
 
 ### System Libraries by Platform
 
-**Linux (Fedora):**
-
-```bash
-sudo dnf install webkit2gtk4.1-devel openssl-devel gtk3-devel
-```
+Rune loads keyboard and windowing libraries at runtime on Linux (via `dlopen`); install the runtime
+packages before launching or running keyboard tests.
 
 **Linux (Ubuntu / Debian):**
 
 ```bash
-sudo apt install libwebkit2gtk-4.1-dev libssl-dev libgtk-3-dev libappindicator3-dev librsvg2-dev patchelf
+sudo apt-get install libxkbcommon0 libwayland-client0
+# Optional for X11 / software Vulkan:
+sudo apt-get install libxkbcommon-x11-0 mesa-vulkan-drivers
+```
+
+**Linux (Fedora):**
+
+```bash
+sudo dnf install libxkbcommon wayland-client
+```
+
+**Linux (Arch):**
+
+```bash
+sudo pacman -S libxkbcommon wayland
 ```
 
 **macOS:**
@@ -32,99 +43,94 @@ xcode-select --install
 
 **Windows:**
 
-- WebView2 (usually pre-installed on Windows 10+)
-- Visual Studio Build Tools with the "Desktop development with C++" workload
+- Visual Studio Build Tools with the "Desktop development with C++" workload (MSVC linker).
 
 ## Running in Development
 
 ```bash
-# Install frontend dependencies
-npm install
-
-# Launch the Tauri app with hot-reload
-npm run tauri dev
+# Build and launch the app (debug build includes headless CLI flags)
+cargo run
 ```
 
-This starts the Vite dev server on `http://localhost:1420` and opens the Tauri window. Changes to React code hot-reload instantly. Changes to Rust code trigger a recompile.
-
-### Frontend Only
-
-To work on the UI without launching the Tauri window:
-
-```bash
-npm run dev
-```
-
-This opens the frontend at `http://localhost:1420`. Note that Tauri `invoke` calls will fail since there is no Rust backend, but it's useful for pure UI/CSS work.
+All UI and backend code is Rust in one crate. Changes require a rebuild; use `cargo run` again to
+relaunch. Rune is pinned to a specific git revision in `Cargo.toml` — bump the `rev` in both `rune`
+and `rune-kit` together.
 
 ## Building for Production
 
-### All Platforms (via Tauri)
-
 ```bash
-npm run build         # Build frontend
-npm run tauri build   # Build the native app
+cargo build --release
 ```
 
-The output is placed in `src-tauri/target/release/bundle/`.
+The binary is written to `target/release/fosspad` (`fosspad.exe` on Windows). Release builds are
+raw executables; package them as an archive or install with `cargo install --path .`. The source
+icon `app-icon.png` is embedded at compile time via `rune::set_app_icon`.
 
-### macOS ARM Convenience Script
+Rune supports including full headless tooling in release builds with its
+[`release-cli` feature](https://github.com/anomalyco/rune/blob/main/crates/rune/README.md); the
+default debug build is used for headless verification below.
+
+## Checks and Tests
+
+Run these from the repository root:
 
 ```bash
-./scripts/build-macos.sh
+cargo fmt --all -- --check
+cargo check --locked
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
 ```
 
-This runs `npm ci` and `npx tauri build --target aarch64-apple-darwin`, producing a `.app` and `.dmg` in the Tauri target directory.
+`cargo test` runs backend unit tests plus the headless Rune integration tests in
+`tests/app_ui.rs`. Those tests use Rune's `App::headless_runtime` and do not open a window or need
+a display server.
 
-## Type Checking
+## Headless Verification
+
+Debug builds accept Rune's headless CLI flags. No X11 or Wayland display is required for `--snap`
+or `--tree`:
 
 ```bash
-# Frontend
-npx tsc --noEmit
-
-# Backend
-cd src-tauri && cargo check
+cargo run -- --snap /tmp/fosspad.png --settle
+cargo run -- --tree /tmp/fosspad-tree.json --settle
+cargo run -- --size 1180x760 --snap /tmp/fosspad-light.png --scene light --settle
 ```
+
+`--snap` renders a PNG frame with the real layout/text pipeline; `--tree` writes elements, layout
+and drawn rects, styles, and the accessibility tree as JSON. See
+[Rune's README](https://github.com/anomalyco/rune/blob/main/crates/rune/README.md) for headless
+input scripts (`--script`) and capture options.
 
 ## Project Structure
 
 See [architecture.md](architecture.md) for a full breakdown. The short version:
 
-- `src/` — React frontend (TypeScript + CSS)
-- `src-tauri/src/lib.rs` — All Rust Tauri commands (single file)
-- `src-tauri/tauri.conf.json` — Tauri app configuration
+- `src/app/` — Rune UI: state/actions/menus (`mod.rs`), element tree (`view.rs`), helpers
+  (`model.rs`), themes (`theme.rs`)
+- `src/workspace.rs`, `frontmatter.rs`, `search.rs`, `git.rs`, `credentials.rs`, `settings.rs`,
+  `recent.rs` — backend modules
+- `tests/app_ui.rs` — headless UI integration tests
 - `docs/` — Documentation
 
-## App Icons
+## App Icon
 
-The source icon is `app-icon.png` in the repo root (4800x4800). Tauri generates all required sizes during the build:
-
-```bash
-npx tauri icon app-icon.png
-```
-
-This populates `src-tauri/icons/` with `.png`, `.icns`, and `.ico` files. The CI workflows run this automatically.
-
-## npm Scripts
-
-| Script | Description |
-| --- | --- |
-| `npm run dev` | Start Vite dev server (frontend only) |
-| `npm run build` | Type-check and build frontend for production |
-| `npm run preview` | Preview the production build locally |
-| `npm run tauri dev` | Launch full Tauri app in dev mode |
-| `npm run tauri build` | Build the native app for the current platform |
+The source icon is `app-icon.png` in the repository root. It is embedded into the binary at
+compile time via `rune::set_app_icon(include_bytes!("../../app-icon.png"))` in `src/app/mod.rs`.
+There is no icon-generation build step.
 
 ## CI/CD
 
-- **`build.yml`** runs on every push to `main` and on PRs. Builds all platforms and uploads artifacts.
-- **`release.yml`** runs on `v*` tags. Bumps versions, builds all platforms, and creates a GitHub Release.
+- **`build.yml`** runs on pushes to `main`, pull requests, and manual dispatch. It runs formatting,
+  check, clippy, and tests on Ubuntu, then builds release binaries for macOS ARM, Linux x64, Linux
+  ARM64, and Windows x64 and uploads artifacts.
+- **`release.yml`** runs on `v*` tags. Bumps the version in `Cargo.toml` and `Cargo.lock`, builds
+  all platforms, and uploads raw binary archives to the GitHub Release.
 
 See the workflow files in `.github/workflows/` for details.
 
 ## Code Style
 
-- TypeScript with strict mode enabled.
-- CSS uses custom properties (design tokens) defined in `src/styles/variables.css`.
-- Rust follows standard `cargo fmt` formatting.
-- Pre-commit hooks (via `.pre-commit-config.yaml`) check for trailing whitespace, file endings, large files, and secret leaks (gitleaks).
+- Rust follows standard `cargo fmt` formatting; clippy must pass with `-D warnings`.
+- UI state changes go through `State` actions; keep `view()` a pure function of state.
+- Pre-commit hooks (via `.pre-commit-config.yaml`) check trailing whitespace, EOF newlines, large
+  files, Markdown lint, and secret leaks (gitleaks).

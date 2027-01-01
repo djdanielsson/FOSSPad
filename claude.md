@@ -2,7 +2,7 @@
 
 ## What Is This?
 
-FOSSPad is a cross-platform desktop note-taking application — an open-source alternative to Microsoft OneNote. It stores notes as plain Markdown files organized in a filesystem hierarchy (Notebooks → Sections → Pages). Built with Tauri v2 (Rust) on the backend and React 19 + TypeScript on the frontend.
+FOSSPad is a cross-platform desktop note-taking application — an open-source alternative to Microsoft OneNote. It stores notes as plain Markdown files organized in a filesystem hierarchy (Notebooks → Sections → Pages). The UI and backend are a single Rust crate built on the [Rune](https://github.com/anomalyco/rune) framework; there is no webview, JavaScript, or Tauri layer.
 
 ### `.agents/skills/` — Agent Skills (MANDATORY)
 
@@ -10,28 +10,33 @@ FOSSPad is a cross-platform desktop note-taking application — an open-source a
 
 ## Tech Stack
 
-- **Frontend:** React 19, TypeScript, Vite 8, CSS custom properties for theming
-- **Backend:** Rust, Tauri v2, serde for serialization, aes-gcm for credential encryption
-- **Build:** npm + Cargo, Tauri CLI for bundling
-- **CI/CD:** GitHub Actions — builds for macOS ARM, Linux x64/arm64, Windows x64
+- **UI:** Rust, [Rune](https://github.com/anomalyco/rune) pinned to `9f9132181eb085734aa2e324b18415daea76f058` (features in root `Cargo.toml`), plus `rune-kit` (`code-editor`, `markdown`, `syntax`, `mermaid`)
+- **Backend:** Rust modules in `src/`, serde for serialization, aes-gcm for credential encryption, the `git` CLI for Git operations
+- **Build:** Cargo (single crate at the repository root)
+- **CI/CD:** GitHub Actions — builds for macOS ARM, Linux x64/arm64, Windows x64; releases upload raw binary archives
 
 ## Repository Layout
 
 ```text
-src/                          React frontend
-  main.tsx                    Entry point
-  App.tsx                     Root component, theme application, layout
-  types.ts                    TypeScript interfaces (Workspace, Notebook, Section, Page)
-  hooks/useWorkspace.tsx      React context managing all workspace state + CRUD
-  utils/api.ts                Typed wrappers around Tauri invoke calls
-  components/                 UI components (Editor, NotebookTabs, SectionTabs, etc.)
-  styles/                     Global CSS and design tokens
-
-src-tauri/                    Rust backend
-  src/lib.rs                  ALL Tauri commands (~1000 lines, single file)
-  src/main.rs                 Binary entry point (delegates to lib)
-  tauri.conf.json             App config (window, bundle settings, plugins)
-  Cargo.toml                  Rust dependencies
+Cargo.toml                    Sole crate manifest; pins Rune rev and feature set
+Cargo.lock                    Locked dependency graph
+src/
+  main.rs                     Binary entry point (calls fosspad_lib::app::run)
+  lib.rs                      Library root and public re-exports
+  app/
+    mod.rs                    Rune state, actions, dialogs, menus, app spec, entry point
+    view.rs                   Rune element tree for the whole UI
+    model.rs                  View-model helpers (wiki-links, quick switcher, page lookup)
+    theme.rs                  Theme presets, color math, ResolvedTheme
+  workspace.rs                Workspace/notebook/section/page filesystem operations
+  frontmatter.rs              YAML front-matter parsing/serialization and tags
+  search.rs                   Full-text search, tag search, backlinks, page tags
+  git.rs                      Git CLI wrappers, status, auth environment injection
+  credentials.rs              AES-256-GCM encrypted Git credential storage
+  settings.rs                 Persisted theme/git/editor settings
+  recent.rs                   Recent workspace list
+tests/
+  app_ui.rs                   Headless Rune integration tests
 
 docs/                         Documentation (architecture, quickstart, installation, dev)
 .github/workflows/            CI (build.yml) and CD (release.yml)
@@ -39,31 +44,37 @@ docs/                         Documentation (architecture, quickstart, installat
 
 ## Architecture Highlights
 
-- **All backend logic is in `src-tauri/src/lib.rs`** — workspace loading, CRUD, search, tags, Git, settings, encrypted credentials. There is no module splitting.
-- **Frontend state is centralized** in `useWorkspace` (React context). Components consume it via `useWorkspace()` hook.
-- **The editor is MDXEditor (Lexical WYSIWYG)** — `MdxEditor.tsx` hosts it with a source-mode toggle. `[[wiki-links]]` are a custom Lexical node (`wikilink/`) that round-trips byte-for-byte; front-matter is a sidecar stripped before editing and re-attached on save.
-- **Theming** works by setting CSS custom properties on the document root, with derived colors computed in JS.
-- **Git integration** shells out to the `git` CLI from Rust. Credentials are AES-256-GCM encrypted with a key derived from the user's environment.
+- **One crate, two layers.** `src/workspace.rs`, `search.rs`, `git.rs`, `credentials.rs`,
+  `settings.rs`, `frontmatter.rs`, and `recent.rs` are pure filesystem/git logic with no UI
+  dependency. `src/app/` owns all UI state and Rune elements.
+- **State is centralized in `State`** (`src/app/mod.rs`). Actions mutate `State` and call `tx.instant()`
+  or `tx.invalidate()`; the pure `view(&State, &mut Cx<State>) -> El` function rebuilds the element
+  tree from state.
+- **The editor is Rune's `CodeEditor`** in Edit and Source modes, with YAML front-matter split off
+  and re-attached on save. Preview renders Markdown via `rune-kit`'s `Markdown` component with
+  wiki-links transformed and front-matter stripped.
+- **Theming** resolves persisted `ThemeSettings` (presets `light`/`dark`/`solarized`/`nord` or custom
+  colors plus `system`/`light`/`dark` mode) into a `ResolvedTheme` in `src/app/theme.rs` and applies
+  Rune styling in `src/app/view.rs`.
+- **Git integration** shells out to the `git` CLI from Rust. Credentials are AES-256-GCM encrypted
+  with a key derived from the user's environment.
 - **No database** — the workspace IS the filesystem. Notebooks are folders, sections are subfolders, pages are `.md` files.
+- **Native menus** are defined in `native_menu_items()` (`src/app/mod.rs`) with accelerators such
+  as `mod+o`, `mod+n`, `mod+s`, `mod+p`, `mod+f`, `mod+shift+f`, `mod+,`, and `mod+q`.
 
-## Key Commands (Tauri IPC)
+## Deliberate Gaps vs. the Old Tauri/React UI
 
-The frontend communicates with the backend via `invoke()`. Key commands:
-
-- Workspace: `load_workspace`, `create_workspace`
-- Pages: `read_page`, `save_page`, `create_page`, `delete_page`, `rename_page`
-- Notebooks/Sections: `create_notebook`, `create_section`, `delete_notebook`, `delete_section`
-- Search: `search_workspace`, `search_by_tag`
-- Tags: `get_page_tags`, `set_page_tags`
-- Git: `git_init`, `git_clone`, `git_status`, `git_commit_and_push`, `git_pull`, `git_set_remote`
-- Settings: `load_settings`, `save_settings`
-- Credentials: `save_git_credentials`, `load_git_credentials`, `clear_git_credentials`
+- MDXEditor/Lexical WYSIWYG editing is replaced by Rune `CodeEditor` edit/source modes and a
+  `rune-kit` Markdown preview.
+- The local YouTube embed proxy server is not ported; YouTube URLs remain plain links.
+- Right-click context menus are replaced by explicit sidebar/editor buttons.
+- CSS custom-property theming is replaced by Rust `ResolvedTheme`/Rune styling.
 
 ## Workspace Data Format
 
 ```text
 workspace-root/
-  .notedesk/settings.json          App settings (theme + git config)
+  .notedesk/settings.json          App settings (theme, editor + git config)
   .notedesk/credentials.json       Encrypted git credentials
   <notebook-slug>/
     .notebook.json                  { "name": "Display Name", "color": "#hex" }
@@ -74,19 +85,30 @@ workspace-root/
 ## Common Development Tasks
 
 ```bash
-npm install              # Install frontend deps
-npm run tauri dev        # Full app with hot-reload
-npm run dev              # Frontend only (no Rust backend)
-npx tsc --noEmit         # TypeScript type-check
-cd src-tauri && cargo check  # Rust type-check
-npm run tauri build      # Production build
+cargo run                              # Build and launch the app
+cargo build                            # Debug build
+cargo build --release                  # Release build
+cargo fmt --all -- --check             # Formatting check
+cargo check --locked                   # Type-check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked                    # Unit + headless Rune integration tests
+```
+
+Linux runtime libraries for keyboard/window support: `libxkbcommon0`, `libwayland-client0`
+(optionally `libxkbcommon-x11-0`, `mesa-vulkan-drivers` for X11/software Vulkan).
+
+Headless verification without a display server (debug build includes headless CLI flags):
+
+```bash
+cargo run -- --snap out.png --settle       # Render a frame to PNG
+cargo run -- --tree tree.json --settle     # Dump element/layout/a11y tree
 ```
 
 ## Things to Know
 
-- The app auto-saves after 1.5s of inactivity (debounced in `useWorkspace`).
+- Auto-save is debounced (1.5s by default) and configurable in Editor settings.
 - Notebook folder names are slugified versions of display names.
-- Front-matter parsing handles BOM, `\r\n`, and various edge cases.
-- The macOS build is unsigned — users must run `xattr -d com.apple.quarantine` after install.
-- Version bumping is automated in the release workflow (updates package.json, tauri.conf.json, Cargo.toml).
+- Front-matter parsing handles BOM, `\r\n`, and preserves the document body.
+- Release binaries are unsigned; users may need to allow them manually on macOS.
+- Version bumping in the release workflow updates the root `Cargo.toml` and `Cargo.lock` only.
 - Pre-commit hooks enforce trailing whitespace, EOF newlines, no large files, and gitleaks.
